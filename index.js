@@ -18,10 +18,11 @@
 //   warn    (default) prepend the hint to the tool output
 //   silent  log the match, change nothing
 
-import { appendFileSync, existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { SERVERS, serverForExtension } from './servers.js'
+import { makeLogger, resolveLogTarget } from '@vasilvestre/opencode-plugin-kit'
 
 // Tools whose arguments name a file. `read` and `edit` cover the common case;
 // `write` is included so a new file gets the hint too. `patch` is the v2 name.
@@ -176,22 +177,7 @@ export function decide(input) {
 // `true` / `'1'` picks the default path; any other non-empty string is a path.
 export function logPath(option, env = process.env) {
   const value = option !== undefined ? option : env.OPENCODE_PLUGIN_LOG
-  if (value === undefined || value === null || value === '') return null
-  if (value === true || value === '1') {
-    return join(homedir(), '.local', 'share', 'opencode', 'plugin-metrics.jsonl')
-  }
-  return typeof value === 'string' ? value : null
-}
-
-// Append one JSON line. Errors stay swallowed: a broken log must not break
-// the tool call.
-export function writeLog(file, entry) {
-  if (!file) return
-  try {
-    appendFileSync(file, `${JSON.stringify(entry)}\n`)
-  } catch {
-    // Swallowed on purpose.
-  }
+  return resolveLogTarget(value)
 }
 
 // Put text at the start of a tool result in place. v2 hands back `{title,
@@ -219,26 +205,17 @@ export default {
     const root = ctx?.directory ?? process.cwd()
     const configDir = options.configDir ?? join(homedir(), '.config', 'opencode')
     const file = decisionsPath(configDir)
-    const logFile = logPath(options.log)
-    if (logFile) {
-      try {
-        mkdirSync(dirname(logFile), { recursive: true })
-      } catch {
-        // Swallowed: a broken log path must not stop the plugin.
-      }
-    }
+    const log = makeLogger('opencode-lsp-suggest', options)
 
     // One fixed shape per event. Unknown fields stay null, never the file path.
-    const emit = (kind, fields) => writeLog(logFile, {
-      ts: new Date().toISOString(),
-      plugin: 'opencode-lsp-suggest',
-      event: kind,
-      server: fields.server ?? null,
-      installed: fields.installed ?? null,
-      ext: fields.ext ?? null,
-      mode,
-      reason: fields.reason ?? null,
-    })
+    const emit = (kind, fields) =>
+      log(kind, {
+        server: fields.server ?? null,
+        installed: fields.installed ?? null,
+        ext: fields.ext ?? null,
+        mode,
+        reason: fields.reason ?? null,
+      })
 
     // v2 has no `config` hook, so the `lsp` value can only come from the
     // plugin options. Unset means "unknown", and the hint then mentions the

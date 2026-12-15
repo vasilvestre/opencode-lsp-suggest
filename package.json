@@ -1,6 +1,6 @@
 {
   "name": "@vasilvestre/opencode-lsp-suggest",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Suggest installing a missing language server when the agent opens a file, and stay quiet when OpenCode already runs one.",
   "keywords": [
     "opencode",
@@ -33,6 +33,9 @@
     "LICENSE",
     "NOTICE"
   ],
+  "dependencies": {
+    "@vasilvestre/opencode-plugin-kit": "^0.1.1"
+  },
   "scripts": {
     "test": "node --test index.test.mjs"
   },
