@@ -1,7 +1,7 @@
 // lsp-suggest — OpenCode v2 plugin.
 //
 // When the agent reads or edits a file whose language server is not
-// installed, append a short install hint to the tool output. The agent sees
+// installed, prepend a short install hint to the tool output. The agent sees
 // it and can ask you. Nothing is installed, nothing is blocked.
 //
 // The plugin stays quiet when:
@@ -15,10 +15,10 @@
 //   { "plugins": [["./plugins/opencode-lsp-suggest", { "lsp": true }]] }
 //
 // Modes:
-//   warn    (default) append the hint to the tool output
+//   warn    (default) prepend the hint to the tool output
 //   silent  log the match, change nothing
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { SERVERS, serverForExtension } from './servers.js'
@@ -70,7 +70,7 @@ export function recordDecision(file, serverId, decision, now = new Date().toISOS
   return all
 }
 
-// The text appended to the tool output. Same shape as OmO's, so an agent that
+// The text prepended to the tool output. Same shape as OmO's, so an agent that
 // already knows the OmO prompt reads this one the same way.
 export function hintText(serverId, server) {
   const lines = [
@@ -130,46 +130,84 @@ export function isInside(root, file) {
 // `lspConfig` is the `lsp` plugin option. OpenCode 2 has no `config` hook, so
 // the real config key is unreadable. `true` means "LSP is on", and the plugin
 // then says nothing: OpenCode already starts every server it can.
-export function decide({ tool, args, root, lspConfig, decisions, env }) {
-  if (!FILE_TOOLS.has(tool)) return null
-  if (typeof root !== 'string' || root.length === 0) return null
+//
+// Returns `{ found, reason, ext, serverId }`; `reason` names a suppression
+// branch so the opt-in log can record why nothing was shown.
+function evaluate({ tool, args, root, lspConfig, decisions, env }) {
+  const none = { found: null, reason: null, ext: null, serverId: null }
+  if (!FILE_TOOLS.has(tool)) return none
+  if (typeof root !== 'string' || root.length === 0) return none
   const named = fileFromArgs(args)
-  if (!named) return null
+  if (!named) return none
   const absolute = isAbsolute(named) ? named : resolve(root, named)
-  if (!isInside(root, absolute)) return null
-
   const ext = extname(absolute)
-  if (!ext) return null
+  if (!isInside(root, absolute)) return { ...none, reason: 'outside_root', ext }
+  if (!ext) return none
 
-  if (lspConfig === true) return null
+  if (lspConfig === true) return { ...none, reason: 'config_covered', ext }
 
   const serverId = serverForExtension(ext)
-  if (!serverId) return null
+  if (!serverId) return { ...none, reason: 'no_server', ext }
   const server = SERVERS[serverId]
 
   // OpenCode downloads these itself when `lsp` is on. Telling the user to
   // install one by hand would fight that.
-  if (server.autoInstall) return null
+  if (server.autoInstall) return { ...none, reason: 'auto_install', ext, serverId }
 
-  if (decisions?.[serverId]?.decision === 'declined') return null
+  if (decisions?.[serverId]?.decision === 'declined') {
+    return { ...none, reason: 'declined', ext, serverId }
+  }
 
   // An installed binary is not proof that OpenCode runs it. `installed` tells
   // the hook to warn about the `lsp` key instead of about the install command.
-  return { serverId, server, installed: isInstalled(server.command, root, env) }
+  return {
+    found: { serverId, server, installed: isInstalled(server.command, root, env) },
+    reason: null,
+    ext,
+    serverId,
+  }
 }
 
-// Append text to a tool result in place. v2 hands back `{title, output,
-// content}`; a plain string cannot be changed in place, so it is returned for
-// a caller that can replace it.
-export function append(result, text) {
-  if (typeof result === 'string') return result + text
+export function decide(input) {
+  return evaluate(input).found
+}
+
+// Where the opt-in JSONL log is written, or null when logging is off.
+// `true` / `'1'` picks the default path; any other non-empty string is a path.
+export function logPath(option, env = process.env) {
+  const value = option !== undefined ? option : env.OPENCODE_PLUGIN_LOG
+  if (value === undefined || value === null || value === '') return null
+  if (value === true || value === '1') {
+    return join(homedir(), '.local', 'share', 'opencode', 'plugin-metrics.jsonl')
+  }
+  return typeof value === 'string' ? value : null
+}
+
+// Append one JSON line. Errors stay swallowed: a broken log must not break
+// the tool call.
+export function writeLog(file, entry) {
+  if (!file) return
+  try {
+    appendFileSync(file, `${JSON.stringify(entry)}\n`)
+  } catch {
+    // Swallowed on purpose.
+  }
+}
+
+// Put text at the start of a tool result in place. v2 hands back `{title,
+// output, content}`; a plain string cannot be changed in place, so it is
+// returned for a caller that can replace it. The hint goes first because some
+// tools append a truncation notice at the end, which would hide it there.
+export function prepend(result, text) {
+  const block = `${text.replace(/^\n+/, '').replace(/\n*$/, '')}\n`
+  if (typeof result === 'string') return block + result
   if (!result || typeof result !== 'object') return
   if (typeof result.output === 'string') {
-    result.output += text
+    result.output = block + result.output
     return
   }
   if (Array.isArray(result.content)) {
-    result.content.push({ type: 'text', text })
+    result.content.unshift({ type: 'text', text: block })
   }
 }
 
@@ -181,6 +219,26 @@ export default {
     const root = ctx?.directory ?? process.cwd()
     const configDir = options.configDir ?? join(homedir(), '.config', 'opencode')
     const file = decisionsPath(configDir)
+    const logFile = logPath(options.log)
+    if (logFile) {
+      try {
+        mkdirSync(dirname(logFile), { recursive: true })
+      } catch {
+        // Swallowed: a broken log path must not stop the plugin.
+      }
+    }
+
+    // One fixed shape per event. Unknown fields stay null, never the file path.
+    const emit = (kind, fields) => writeLog(logFile, {
+      ts: new Date().toISOString(),
+      plugin: 'opencode-lsp-suggest',
+      event: kind,
+      server: fields.server ?? null,
+      installed: fields.installed ?? null,
+      ext: fields.ext ?? null,
+      mode,
+      reason: fields.reason ?? null,
+    })
 
     // v2 has no `config` hook, so the `lsp` value can only come from the
     // plugin options. Unset means "unknown", and the hint then mentions the
@@ -196,8 +254,14 @@ export default {
     await ctx.tool.hook('execute.after', (event) => {
       // A throwing hook breaks the tool call. Never let it out.
       try {
-        if (event?.status === 'error') return
-        const found = decide({
+        if (event?.status === 'error') {
+          if (FILE_TOOLS.has(event?.tool)) {
+            const named = fileFromArgs(event?.input)
+            if (named) emit('suppressed', { ext: extname(named), reason: 'error_result' })
+          }
+          return
+        }
+        const result = evaluate({
           tool: event?.tool,
           args: event?.input,
           root,
@@ -205,18 +269,44 @@ export default {
           decisions: loadDecisions(file),
           env: process.env,
         })
-        if (!found) return
+        if (!result.found) {
+          if (result.reason) {
+            emit('suppressed', {
+              server: result.serverId,
+              ext: result.ext,
+              reason: result.reason,
+            })
+          }
+          return
+        }
+        const found = result.found
         // Separate counters: a server the user installs mid-session still gets
         // the activation note once.
         const key = found.installed ? `${found.serverId}:lsp` : found.serverId
-        if (hinted.has(key)) return
+        if (hinted.has(key)) {
+          emit('suppressed', {
+            server: found.serverId,
+            installed: found.installed,
+            ext: result.ext,
+            reason: 'already_hinted',
+          })
+          return
+        }
         hinted.add(key)
+
+        // The hint event fires in silent mode too: `mode` in the line says
+        // whether the text reached the model.
+        emit('hint', {
+          server: found.serverId,
+          installed: found.installed,
+          ext: result.ext,
+        })
 
         if (mode === 'silent') {
           console.warn(`lsp-suggest: '${found.serverId}' needs attention, silent mode`)
           return
         }
-        append(
+        prepend(
           event?.result,
           found.installed ? activationText(found.serverId) : hintText(found.serverId, found.server),
         )

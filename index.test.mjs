@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import plugin, {
   decide,
+  logPath,
 
   isInstalled,
   loadDecisions,
@@ -228,7 +229,7 @@ async function harness(options, path = '/nonexistent', root = '/proj') {
   }
 }
 
-test('the hook appends the hint in warn mode', async () => {
+test('the hook prepends the hint in warn mode', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const result = await h.run({
@@ -237,9 +238,10 @@ test('the hook appends the hint in warn mode', async () => {
       status: 'completed',
       result: { output: 'file body' },
     })
-    assert.match(result.output, /^file body/)
+    assert.match(result.output, /^LSP server 'rust'/)
     assert.match(result.output, /rust-analyzer/)
     assert.match(result.output, /ACTION REQUIRED/)
+    assert.match(result.output, /file body$/)
   } finally {
     h.restore()
   }
@@ -296,7 +298,7 @@ test('the hook stays quiet when OpenCode can download the server', async () => {
   }
 })
 
-test('the hook appends to a content array', async () => {
+test('the hook prepends to a content array', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const result = await h.run({
@@ -306,7 +308,10 @@ test('the hook appends to a content array', async () => {
       result: { content: [{ type: 'text', text: 'file body' }] },
     })
     assert.equal(result.content.length, 2)
-    assert.match(result.content[1].text, /rust-analyzer/)
+    assert.equal(result.content[0].type, 'text')
+    assert.match(result.content[0].text, /^LSP server 'rust'/)
+    assert.match(result.content[0].text, /rust-analyzer/)
+    assert.equal(result.content[1].text, 'file body')
   } finally {
     h.restore()
   }
@@ -384,6 +389,108 @@ test('the hook survives a broken call', async () => {
       await assert.doesNotReject(() => h.run(event))
     }
   } finally {
+    h.restore()
+  }
+})
+
+test('logPath resolves option, env and default', () => {
+  assert.equal(logPath(undefined, {}), null)
+  assert.equal(logPath('', {}), null)
+  assert.equal(logPath(false, {}), null)
+  assert.match(logPath(true, {}), /\.local\/share\/opencode\/plugin-metrics\.jsonl$/)
+  assert.equal(logPath('1', {}), logPath(true, {}))
+  assert.equal(logPath('/tmp/my.jsonl', {}), '/tmp/my.jsonl')
+  assert.equal(logPath(undefined, { OPENCODE_PLUGIN_LOG: '/tmp/env.jsonl' }), '/tmp/env.jsonl')
+  assert.equal(logPath('/tmp/opt.jsonl', { OPENCODE_PLUGIN_LOG: '/tmp/env.jsonl' }), '/tmp/opt.jsonl')
+})
+
+test('the hook writes one JSONL line per hint and suppression', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lsp-log-'))
+  const log = join(dir, 'nested', 'events.jsonl')
+  const h = await harness({ configDir: '/tmp/lsp-suggest-test-none', log })
+  try {
+    // First rust read: the hint fires.
+    await h.run({
+      tool: 'read',
+      input: { filePath: 'src/main.rs' },
+      status: 'completed',
+      result: { output: 'file body' },
+    })
+    // Second rust read: already hinted this session.
+    await h.run({
+      tool: 'read',
+      input: { filePath: 'src/lib.rs' },
+      status: 'completed',
+      result: { output: 'file body' },
+    })
+    // php is an auto-install server.
+    await h.run({
+      tool: 'read',
+      input: { filePath: 'src/a.php' },
+      status: 'completed',
+      result: { output: 'file body' },
+    })
+    // A file outside the project.
+    await h.run({
+      tool: 'read',
+      input: { filePath: '/etc/hosts.rs' },
+      status: 'completed',
+      result: { output: 'file body' },
+    })
+    // A failed tool call.
+    await h.run({
+      tool: 'read',
+      input: { filePath: 'src/main.rs' },
+      status: 'error',
+      result: { output: 'file body' },
+    })
+
+    const lines = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    assert.equal(lines.length, 5)
+    assert.deepEqual(
+      lines.map((l) => [l.event, l.reason]),
+      [
+        ['hint', null],
+        ['suppressed', 'already_hinted'],
+        ['suppressed', 'auto_install'],
+        ['suppressed', 'outside_root'],
+        ['suppressed', 'error_result'],
+      ],
+    )
+    for (const line of lines) {
+      assert.equal(line.plugin, 'opencode-lsp-suggest')
+      assert.equal(typeof line.ts, 'string')
+      assert.equal(line.mode, 'warn')
+      assert.deepEqual(
+        Object.keys(line).sort(),
+        ['event', 'ext', 'installed', 'mode', 'plugin', 'reason', 'server', 'ts'],
+      )
+    }
+    assert.equal(lines[0].server, 'rust')
+    assert.equal(lines[0].installed, false)
+    assert.equal(lines[0].ext, '.rs')
+    assert.equal(lines[2].server, 'php')
+    assert.equal(lines[3].ext, '.rs')
+  } finally {
+    h.restore()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the hook writes nothing without a log target', async () => {
+  const saved = process.env.OPENCODE_PLUGIN_LOG
+  delete process.env.OPENCODE_PLUGIN_LOG
+  const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
+  try {
+    const result = await h.run({
+      tool: 'read',
+      input: { filePath: 'src/main.rs' },
+      status: 'completed',
+      result: { output: 'file body' },
+    })
+    assert.match(result.output, /rust-analyzer/)
+  } finally {
+    if (saved !== undefined) process.env.OPENCODE_PLUGIN_LOG = saved
     h.restore()
   }
 })

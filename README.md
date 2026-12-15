@@ -4,7 +4,8 @@ Tell the agent when a language server is missing, and stay quiet when OpenCode
 already runs one.
 
 When the agent reads or edits a file whose language server is not installed,
-the plugin appends a short hint to the tool output:
+the plugin prepends a short hint to the tool output, so the model sees it before
+the file body or a truncation notice:
 
 ```
 LSP server 'rust' for .rs is NOT INSTALLED.
@@ -20,7 +21,7 @@ If the user declines, proceed without LSP and do not ask again.
 The agent sees the hint and asks you. Nothing is installed, nothing is blocked.
 
 When the binary is already on `PATH` but OpenCode still runs no server, the
-plugin appends a shorter note instead. An installed binary is not proof that
+plugin prepends a shorter note instead. An installed binary is not proof that
 OpenCode uses it:
 
 ```
@@ -99,7 +100,7 @@ the server you install.
 
 | Mode | Behavior |
 | --- | --- |
-| `warn` (default) | Append the hint to the tool output |
+| `warn` (default) | Prepend the hint to the tool output |
 | `silent` | Log the match to stderr, change nothing |
 
 ```jsonc
@@ -109,6 +110,48 @@ the server you install.
   ]
 }
 ```
+
+## Logging
+
+Logging is off by default. Set the `log` option or the `OPENCODE_PLUGIN_LOG`
+environment variable to turn it on:
+
+```jsonc
+{
+  "plugins": [
+    ["@vasilvestre/opencode-lsp-suggest", { "log": true }]
+  ]
+}
+```
+
+| Value | Target |
+| --- | --- |
+| unset or `""` | no log |
+| `true` or `"1"` | `~/.local/share/opencode/plugin-metrics.jsonl` |
+| any other string | that file path |
+
+Each event appends one JSON line:
+
+```json
+{"ts":"2026-12-15T10:00:00.000Z","plugin":"opencode-lsp-suggest","event":"hint","server":"rust","installed":false,"ext":".rs","mode":"warn","reason":null}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ts` | ISO time of the event |
+| `plugin` | Always `opencode-lsp-suggest` |
+| `event` | `hint` or `suppressed` |
+| `server` | Server id, or `null` when the check stopped earlier |
+| `installed` | Whether the binary exists, or `null` when not checked |
+| `ext` | File extension only, such as `.rs`, never the full path |
+| `mode` | `warn` or `silent` |
+| `reason` | Why nothing was shown, or `null` for a hint |
+
+A `suppressed` line carries one of these reasons: `config_covered`,
+`auto_install`, `declined`, `outside_root`, `no_server`, `already_hinted`,
+`error_result`. A `hint` line in `silent` mode records that the hint matched
+but was not shown. The log holds no prompts and no file contents, and a failed
+write never breaks the tool call.
 
 ## Decisions
 
