@@ -1,6 +1,6 @@
 // lsp-suggest — OpenCode v2 plugin.
 //
-// When the agent reads or edits a file whose language server is not
+// When the agent edits or writes a file whose language server is not
 // installed, prepend a short install hint to the tool output. The agent sees
 // it and can ask you. Nothing is installed, nothing is blocked.
 //
@@ -8,7 +8,8 @@
 //   - the binary is on PATH or in node_modules/.bin,
 //   - OpenCode can download that server itself (see `autoInstall`),
 //   - you declined that server before (lsp-install-decisions.json),
-//   - the file is outside the project directory.
+//   - the file is outside the project directory,
+//   - the agent only reads the file (set `onRead: true` to hint there too).
 //
 // OpenCode v2 exposes no `config` hook, so the plugin cannot read your `lsp`
 // key. Mirror it in the plugin options when you run every server:
@@ -24,9 +25,11 @@ import { homedir } from 'node:os'
 import { SERVERS, serverForExtension } from './servers.js'
 import { makeLogger, resolveLogTarget } from '@vasilvestre/opencode-plugin-kit'
 
-// Tools whose arguments name a file. `read` and `edit` cover the common case;
-// `write` is included so a new file gets the hint too. `patch` is the v2 name.
-const FILE_TOOLS = new Set(['read', 'edit', 'write', 'multiedit', 'patch'])
+// Tools that change a file. Diagnostics matter there. A read needs none, and
+// the hint is longer than many of the files it would precede. `patch` is the v2
+// name.
+const EDIT_TOOLS = new Set(['edit', 'write', 'multiedit', 'patch'])
+const hintsOn = (tool, onRead) => EDIT_TOOLS.has(tool) || (onRead === true && tool === 'read')
 
 // True when `command` resolves to an executable. Checks the project's
 // node_modules/.bin first, then PATH. A bare name only; a path is checked
@@ -134,9 +137,9 @@ export function isInside(root, file) {
 //
 // Returns `{ found, reason, ext, serverId }`; `reason` names a suppression
 // branch so the opt-in log can record why nothing was shown.
-function evaluate({ tool, args, root, lspConfig, decisions, env }) {
+function evaluate({ tool, args, root, lspConfig, decisions, env, onRead }) {
   const none = { found: null, reason: null, ext: null, serverId: null }
-  if (!FILE_TOOLS.has(tool)) return none
+  if (!hintsOn(tool, onRead)) return none
   if (typeof root !== 'string' || root.length === 0) return none
   const named = fileFromArgs(args)
   if (!named) return none
@@ -232,7 +235,7 @@ export default {
       // A throwing hook breaks the tool call. Never let it out.
       try {
         if (event?.status === 'error') {
-          if (FILE_TOOLS.has(event?.tool)) {
+          if (hintsOn(event?.tool, options.onRead)) {
             const named = fileFromArgs(event?.input)
             if (named) emit('suppressed', { ext: extname(named), reason: 'error_result' })
           }
@@ -245,6 +248,7 @@ export default {
           lspConfig,
           decisions: loadDecisions(file),
           env: process.env,
+          onRead: options.onRead,
         })
         if (!result.found) {
           if (result.reason) {

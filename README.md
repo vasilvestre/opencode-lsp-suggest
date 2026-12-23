@@ -3,7 +3,7 @@
 Tell the agent when a language server is missing, and stay quiet when OpenCode
 already runs one.
 
-When the agent reads or edits a file whose language server is not installed,
+When the agent edits or writes a file whose language server is not installed,
 the plugin prepends a short hint to the tool output, so the model sees it before
 the file body or a truncation notice:
 
@@ -58,6 +58,7 @@ The plugin says nothing when any of these is true:
 | OpenCode downloads that server itself | It would fight the download, so it stays out of the way |
 | You declined that server before | The decision is in `lsp-install-decisions.json` |
 | The file is outside the project directory | The project's `node_modules` and config do not apply |
+| The agent only reads the file | A read needs no diagnostics. Set `"onRead": true` in the plugin options to hint there too |
 | The tool call failed | The hint belongs on a working result |
 
 OpenCode 2.2.5 drops the `lsp` key before the runtime sees it, and a plugin has
@@ -177,8 +178,8 @@ hand, or let the agent do it.
   install advice holds once the port lands.
 - The plugin checks that the binary exists. It does not check that the server
   starts, nor that it answers.
-- The hint fires on `read`, `edit`, `write`, `multiedit` and `patch`. A file
-  opened by another tool gets no hint.
+- The hint fires on `edit`, `write`, `multiedit` and `patch`, and on `read` with
+  `onRead`. A file opened by another tool gets no hint.
 - The server table covers 38 servers. A language outside it gets no hint.
 - The plugin does not install anything. It only tells the agent what to run.
 - A server that OpenCode does not ship as a built-in only helps when you add it

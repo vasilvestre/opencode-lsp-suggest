@@ -30,7 +30,7 @@ function touch(dir, name) {
 }
 
 const base = (over = {}) => ({
-  tool: 'read',
+  tool: 'edit',
   args: { filePath: 'src/main.rs' },
   root: '/proj',
   lspConfig: undefined,
@@ -233,7 +233,7 @@ test('the hook prepends the hint in warn mode', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
@@ -247,6 +247,23 @@ test('the hook prepends the hint in warn mode', async () => {
   }
 })
 
+test('a read gets the hint only with onRead', async () => {
+  for (const [options, hinted] of [[{}, false], [{ onRead: true }, true]]) {
+    const h = await harness({ configDir: '/tmp/lsp-suggest-test-none', ...options })
+    try {
+      const result = await h.run({
+        tool: 'read',
+        input: { path: 'src/main.rs' },
+        status: 'completed',
+        result: { output: 'file body' },
+      })
+      assert.equal(result.output !== 'file body', hinted)
+    } finally {
+      h.restore()
+    }
+  }
+})
+
 test('the hook stays quiet in silent mode', async () => {
   const h = await harness({ mode: 'silent', configDir: '/tmp/lsp-suggest-test-none' })
   const warned = []
@@ -254,7 +271,7 @@ test('the hook stays quiet in silent mode', async () => {
   console.warn = (msg) => warned.push(msg)
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
@@ -271,7 +288,7 @@ test('the hook respects the lsp plugin option', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none', lsp: true })
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
@@ -287,7 +304,7 @@ test('the hook stays quiet when OpenCode can download the server', async () => {
   try {
     // php is an auto-install server, so a missing binary is not news.
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/A.php' },
       status: 'completed',
       result: { output: 'file body' },
@@ -302,7 +319,7 @@ test('the hook prepends to a content array', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { content: [{ type: 'text', text: 'file body' }] },
@@ -321,7 +338,7 @@ test('the hook stays quiet when the tool errored', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'error',
       result: { output: 'file body' },
@@ -336,13 +353,13 @@ test('the hook hints once per server per session', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const first = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
     })
     const second = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/lib.rs' },
       status: 'completed',
       result: { output: 'file body' },
@@ -365,7 +382,7 @@ test('an installed server gets the activation note, not the install hint', async
   )
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
@@ -383,8 +400,8 @@ test('the hook survives a broken call', async () => {
     for (const event of [
       undefined,
       {},
-      { tool: 'read', input: null, result: { output: 42 } },
-      { tool: 'read', input: { filePath: 'a.rs' }, result: null },
+      { tool: 'edit', input: null, result: { output: 42 } },
+      { tool: 'edit', input: { filePath: 'a.rs' }, result: null },
     ]) {
       await assert.doesNotReject(() => h.run(event))
     }
@@ -411,35 +428,35 @@ test('the hook writes one JSONL line per hint and suppression', async () => {
   try {
     // First rust read: the hint fires.
     await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
     })
     // Second rust read: already hinted this session.
     await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/lib.rs' },
       status: 'completed',
       result: { output: 'file body' },
     })
     // php is an auto-install server.
     await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/a.php' },
       status: 'completed',
       result: { output: 'file body' },
     })
     // A file outside the project.
     await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: '/etc/hosts.rs' },
       status: 'completed',
       result: { output: 'file body' },
     })
     // A failed tool call.
     await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'error',
       result: { output: 'file body' },
@@ -483,7 +500,7 @@ test('the hook writes nothing without a log target', async () => {
   const h = await harness({ configDir: '/tmp/lsp-suggest-test-none' })
   try {
     const result = await h.run({
-      tool: 'read',
+      tool: 'edit',
       input: { filePath: 'src/main.rs' },
       status: 'completed',
       result: { output: 'file body' },
