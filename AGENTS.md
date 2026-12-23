@@ -3,7 +3,7 @@
 ## What this repo ships
 
 One OpenCode v2 plugin. It appends an install hint to a tool output when the
-agent touches a file whose language server is missing. It installs nothing and
+agent edits a file whose language server is missing. It installs nothing and
 blocks nothing.
 
 ## Layout
@@ -32,7 +32,8 @@ blocks nothing.
 `decide()` returns `{serverId, server, installed}` or `null`. It checks, in
 order:
 
-1. the tool is `read`, `edit`, `write`, `multiedit` or `patch`;
+1. the tool is `edit`, `write`, `multiedit` or `patch`, or `read` with the
+   `onRead` option;
 2. the call names a file inside the project;
 3. the file has an extension;
 4. the plugin option `lsp` is not `true` (`true` means "OpenCode runs every
