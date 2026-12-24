@@ -3,6 +3,8 @@
 Tell the agent when a language server is missing, and stay quiet when OpenCode
 already runs one.
 
+This project is not built by the OpenCode team and is not affiliated with it in any way.
+
 When the agent edits or writes a file whose language server is not installed,
 the plugin prepends a short hint to the tool output, so the model sees it before
 the file body or a truncation notice:
