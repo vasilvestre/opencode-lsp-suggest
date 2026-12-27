@@ -5,6 +5,8 @@ already runs one.
 
 This project is not built by the OpenCode team and is not affiliated with it in any way.
 
+Only OpenCode v2 is supported. OpenCode v1 is not.
+
 When the agent edits or writes a file whose language server is not installed,
 the plugin prepends a short hint to the tool output, so the model sees it before
 the file body or a truncation notice:
